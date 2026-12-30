@@ -193,7 +193,7 @@ img.cover{opacity:0;transition:opacity .6s ease,transform .5s cubic-bezier(.2,.7
 <button class="more" id="more" hidden>Показать ещё</button>
 </section>
 </main>
-<p class="ver">Версия 14</p>
+<p class="ver">Версия 15</p>
 <div class="detail" id="detail" hidden><div class="dbar"><button type="button" id="dback">← Назад</button></div><div class="dbody" id="dbody"></div></div>
 <script>
 var API="https://graphql.anilist.co";
@@ -434,19 +434,24 @@ function cardGroup(g){
  h+='<button type="button" data-open="'+main.id+'">Подробнее</button></div></div></article>';
  return h
 }
+var seenAt={},FRESH=3*3600*1000;
+function loadCache(){try{var c=JSON.parse(localStorage.getItem("anime:cache")||"{}")||{};Object.keys(c).forEach(function(id){mineCache[id]=c[id].m;seenAt[id]=c[id].t})}catch(e){}}
+function saveCache(){try{var c={};Object.keys(mine).forEach(function(id){if(mineCache[id])c[id]={t:seenAt[id]||0,m:mineCache[id]}});localStorage.setItem("anime:cache",JSON.stringify(c))}catch(e){}}
 async function fetchMine(){
  var my=++token,ids=Object.keys(mine).map(Number);
  if(!ids.length){items=[];hasMore=false;render();return}
- var need=ids.filter(function(i){return!(i in mineCache)});
- if(need.length)render("Загружаем…");
+ function show(){items=ids.map(function(i){return mineCache[i]}).filter(Boolean);hasMore=false;render()}
+ if(ids.some(function(i){return mineCache[i]}))show();else render("Загружаем…");
+ var miss=ids.filter(function(i){return!mineCache[i]}),old=ids.filter(function(i){return mineCache[i]&&!(Date.now()-seenAt[i]<FRESH)}),need=miss.concat(old);
  for(var i=0;i<need.length;i+=50){
   var r=await post("query($ids:[Int]){Page(perPage:50){media(id_in:$ids,type:ANIME){"+F+"}}}",{ids:need.slice(i,i+50)},{});
   if(my!==token)return;
-  ((r.data&&r.data.Page&&r.data.Page.media)||[]).forEach(function(m){mineCache[m.id]=m});
-  if(i+50<need.length)await sleep(1200)
+  if(!r.data){if(!items.length)render("Не удалось загрузить список. Проверьте интернет и откройте вкладку ещё раз.");break}
+  ((r.data.Page&&r.data.Page.media)||[]).forEach(function(m){mineCache[m.id]=m;seenAt[m.id]=Date.now()});
+  saveCache();show();
+  if(i+50<need.length){await sleep(700);if(my!==token)return}
  }
- items=ids.map(function(i){return mineCache[i]}).filter(Boolean);
- hasMore=false;render();fillRu(items);fillKp(items)
+ fillRu(items);fillKp(items)
 }
 var MONG=["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
 var SEAS={WINTER:"Зима",SPRING:"Весна",SUMMER:"Лето",FALL:"Осень"};
@@ -692,11 +697,14 @@ async function fillRuTmdb(list){
 }
 function fetchPage(append){
  var my=++token;
- if(!append)render("Загружаем…");
+ var key=!append&&!query?"anime:pg:"+mode:"",old=null;
+ if(key){try{old=JSON.parse(localStorage.getItem(key))}catch(e){}}
+ if(old&&old.media){items=old.media;hasMore=!!old.more;render();fillRu(items)}
+ else if(!append)render("Загружаем…");
  request().then(function(p){
   if(my!==token)return;
-  items=append?items.concat(p.media):p.media;hasMore=!!(p.pageInfo&&p.pageInfo.hasNextPage);render();fillRu(items);fillKp(items)
- }).catch(function(){if(my===token)render(query&&isRu(query)?"Русский поиск сейчас недоступен. Попробуйте ввести название по-английски или ромадзи.":"Не удалось загрузить данные. Проверьте интернет и попробуйте ещё раз.")})
+  items=append?items.concat(p.media):p.media;hasMore=!!(p.pageInfo&&p.pageInfo.hasNextPage);render();fillRu(items);fillKp(items);if(key){try{localStorage.setItem(key,JSON.stringify({media:p.media,more:hasMore}))}catch(e){}}
+ }).catch(function(){if(my===token&&!(old&&old.media))render(query&&isRu(query)?"Русский поиск сейчас недоступен. Попробуйте ввести название по-английски или ромадзи.":"Не удалось загрузить данные. Проверьте интернет и попробуйте ещё раз.")})
 }
 function reset(){page=1;items=[];animateNext=true;if(mode==="profile"&&!query){hasMore=false;token++;render();return}if(query){fetchAll();return}if(kind==="anime"&&mode==="mine"){fetchMine();return}if(kind!=="anime"){fetchOther();return}fetchPage(false)}
 document.getElementById("q").oninput=function(e){clearTimeout(timer);var v=e.target.value.trim();timer=setTimeout(function(){query=v;reset()},400)};
@@ -841,7 +849,7 @@ document.getElementById("file").onchange=function(e){
   importList(list)
  })
 };
-initReveal();load();reset();
+initReveal();load();loadCache();reset();
 </script>
 </body>
 </html>
